@@ -2,6 +2,8 @@
 
 Local dictation for Windows 10/11 x64. Hold **Right Ctrl**, speak, then release to insert cleaned text at the cursor. The app runs in the system tray and supports English, Thai and automatic language detection.
 
+Open the app and Wispr is already on. Speech and Qwen load automatically, with a clear ready indicator when you can start speaking. Models stay in memory while the app is open, including when paused or closed to the tray.
+
 - **Speech:** faster-whisper with the multilingual Whisper small model, running offline on the CPU.
 - **Cleanup:** Qwen 3.5 0.8B through a local llama.cpp-compatible server.
 - **Interface:** native C# Windows Forms on .NET Framework 4.8.

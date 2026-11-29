@@ -16,7 +16,11 @@ namespace LocalWispr {
         private IntPtr hook;
         private readonly HookProc callback;
         private bool held;
-        public bool Enabled;
+        private bool enabled;
+        public bool Enabled {
+            get { return enabled; }
+            set { enabled = value; if (!value) held = false; }
+        }
         public bool Detecting;
         public int Key = 0xA3;
         public event Action<bool> Changed;

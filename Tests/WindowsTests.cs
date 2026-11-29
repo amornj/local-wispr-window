@@ -31,6 +31,7 @@ namespace LocalWispr {
                 if (args.Contains("--speech")) SpeechTest().GetAwaiter().GetResult();
                 if (args.Contains("--voice")) VoiceTest().GetAwaiter().GetResult();
                 if (args.Contains("--model")) ModelTest().GetAwaiter().GetResult();
+                if (args.Contains("--startup") || args.Contains("--preview")) StartupTest(args.Contains("--preview"));
                 Console.WriteLine(passed + " checks passed."); return 0;
             } catch (Exception ex) { Console.Error.WriteLine(ex.ToString()); return 1; }
         }
@@ -60,6 +61,7 @@ namespace LocalWispr {
             Assert(settings.GetApiKey() == "test-secret-never-persisted" && !settings.ProtectedApiKey.Contains("test-secret"), "API key protected with Windows DPAPI");
             settings.SetApiKey("");
             await FakeApi();
+            await AutomaticModelStartup();
             await CleanupRegressions();
             ModelMigration();
             RuntimeDiscovery();
@@ -90,6 +92,49 @@ namespace LocalWispr {
                     payload = Completion("Hello, world.", "stop");
                 }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+            }
+        }
+        private sealed class UnavailableHandler : HttpMessageHandler {
+            public int Requests;
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
+                Requests++;
+                throw new HttpRequestException("Fixture server is unavailable.");
+            }
+        }
+        private static async Task AutomaticModelStartup() {
+            var settings = new Settings { ApiBase = "http://127.0.0.1:19001/v1", ModelId = "fixture" };
+            using (var model = new LocalModel(settings, new FixtureHandler())) {
+                await model.EnsureReady(CancellationToken.None);
+                Assert(settings.ApiBase.EndsWith(":19001/v1") && settings.ModelId == "fixture", "automatic startup reuses a configured server without needing local model files");
+            }
+            var unavailable = new UnavailableHandler();
+            using (var model = new LocalModel(settings, unavailable)) {
+                bool rejected = false;
+                try { await model.EnsureReady(CancellationToken.None); }
+                catch (InvalidOperationException ex) { rejected = ex.Message.Contains("Retry setup"); }
+                Assert(rejected && settings.ApiBase.EndsWith(":19001/v1") && settings.ModelId == "fixture", "unavailable custom server shows recovery guidance without replacing its configuration");
+            }
+            using (var model = new LocalModel(new Settings(), new UnavailableHandler())) {
+                bool started = false;
+                try { await model.EnsureReady(CancellationToken.None); }
+                catch (InvalidOperationException ex) { started = ex.Message.Contains("Choose llama-server.exe"); }
+                Assert(started, "unavailable dedicated server triggers automatic startup and reports missing model dependencies");
+            }
+            unavailable = new UnavailableHandler();
+            using (var cancellation = new CancellationTokenSource())
+            using (var model = new LocalModel(new Settings(), unavailable)) {
+                cancellation.Cancel();
+                bool cancelled = false;
+                try { await model.EnsureReady(cancellation.Token); }
+                catch (OperationCanceledException) { cancelled = true; }
+                Assert(cancelled && unavailable.Requests == 0, "closing during startup prevents new model requests and processes");
+            }
+            settings.ModelId = "different-model";
+            using (var model = new LocalModel(settings, new FixtureHandler())) {
+                bool rejected = false;
+                try { await model.EnsureReady(CancellationToken.None); }
+                catch (InvalidOperationException ex) { rejected = ex.Message.Contains("model ID"); }
+                Assert(rejected && settings.ModelId == "different-model", "an occupied server with the wrong model is not silently reused or replaced");
             }
         }
         private static string Completion(string content, string finish) {
@@ -254,10 +299,7 @@ namespace LocalWispr {
             var settings = Settings.Load();
             using (var model = new LocalModel(settings))
             using (var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(4))) {
-                bool connected = false;
-                try { await model.Check(cancellation.Token); connected = true; }
-                catch { }
-                if (!connected) await model.Start(cancellation.Token);
+                await model.EnsureReady(cancellation.Token);
                 Assert((await model.Models(cancellation.Token)).Contains(Settings.CleanupModelId), "real Qwen 0.8B server loads");
                 string text = await model.Clean("um the appointment is on friday please bring your documents", cancellation.Token);
                 Console.WriteLine("Qwen English fixture: " + text);
@@ -266,6 +308,36 @@ namespace LocalWispr {
                 Console.WriteLine("Qwen Thai fixture: " + text);
                 Assert(text.Any(c => c >= '\u0E00' && c <= '\u0E7F'), "real Qwen preserves Thai");
             }
+        }
+        private static void StartupTest(bool keepOpen) {
+            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            var settings = Settings.Load();
+            // Avoid reserving the user's ordinary dictation key while another app instance is open.
+            settings.Hotkey = 0x87; settings.HotkeyName = "F24";
+            Exception failure = null;
+            using (var window = new MainForm(settings)) {
+                var toggle = (Button)window.Controls.Find("wisprToggle", true).Single();
+                var microphone = window.Controls.Find("microphone", true).Single();
+                var retrySetup = window.Controls.Find("retrySetup", true).Single();
+                var status = window.Controls.Find("status", true).Single();
+                Assert(toggle.Text.Contains("Wispr is on") && !microphone.Enabled, "Wispr opens enabled and waits for models before recording");
+                window.Shown += async delegate {
+                    try {
+                        DateTime deadline = DateTime.UtcNow.AddMinutes(4);
+                        while (!microphone.Enabled && !retrySetup.Visible && DateTime.UtcNow < deadline) await Task.Delay(100);
+                        Assert(microphone.Enabled && status.Text.Contains("Ready when you are") && !retrySetup.Visible, "speech and Qwen become ready automatically without pressing a start button");
+                        toggle.PerformClick();
+                        Assert(toggle.Text == "Resume Wispr" && status.Text.Contains("Shortcut paused"), "the on control pauses the shortcut without unloading models");
+                        using (var model = new LocalModel(settings)) await model.Check(CancellationToken.None);
+                        Assert(window.Controls.Find("modelStatus", true).Single().Text.Contains("Qwen ready in memory"), "Qwen remains loaded while Wispr is paused");
+                        toggle.PerformClick();
+                        Assert(toggle.Text.Contains("Wispr is on") && status.Text.Contains("Ready when you are"), "resuming is immediate with models already ready");
+                    } catch (Exception ex) { failure = ex; }
+                    if (!keepOpen || failure != null) Application.ExitThread();
+                };
+                Application.Run(window);
+            }
+            if (failure != null) throw failure;
         }
     }
 }

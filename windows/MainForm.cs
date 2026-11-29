@@ -1,7 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -13,6 +13,8 @@ namespace LocalWispr {
         public static readonly Color Muted = Color.FromArgb(120, 124, 117);
         public static readonly Color Accent = Color.FromArgb(192, 83, 42);
         public static readonly Color Line = Color.FromArgb(220, 221, 211);
+        public static readonly Color Ready = Color.FromArgb(55, 112, 76);
+        public static readonly Color ReadySurface = Color.FromArgb(232, 241, 231);
         public static Button Button(string text) {
             return new Button { Text = text, AutoSize = true, MinimumSize = new Size(96, 34), FlatStyle = FlatStyle.Flat,
                 BackColor = Color.White, ForeColor = Ink, Cursor = Cursors.Hand,
@@ -46,14 +48,17 @@ namespace LocalWispr {
         private readonly AudioRecorder recorder = new AudioRecorder();
         private readonly KeyboardMonitor keyboard = new KeyboardMonitor();
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
-        private readonly Label headline, hint, status, error, detail, outputLabel;
+        private readonly Label headline, hint, status, error, detail, outputLabel, emptyState, modelStatus;
         private readonly TextBox output;
-        private readonly Button activate, modelButton, settingsButton, retry, testButton, cleanupTestButton;
+        private readonly Button activate, retrySetup, settingsButton, retry, clearButton, copyButton, toolsButton;
+        private readonly ToolStripMenuItem toggleMenu, testTypingMenu, testCleanupMenu;
         private readonly MicButton mic;
         private readonly NotifyIcon tray;
         private readonly Icon idleIcon, recordingIcon, processingIcon, insertedIcon;
         private readonly System.Windows.Forms.Timer timer;
-        private bool enabled, busy, modelReady, startingModel, loadingSpeech, fromShortcut, exiting, settingsOpen, testing;
+        private bool enabled = true, startingModel = true, loadingSpeech = true;
+        private bool busy, modelReady, fromShortcut, exiting, settingsOpen, testing;
+        private string speechError, modelError, keyboardError;
         private bool balloonShown;
         private DateTime recordStart, indicatorUntil;
         private string phase = "", pendingTranscript;
@@ -62,7 +67,7 @@ namespace LocalWispr {
         public MainForm(Settings settings) {
             this.settings = settings; model = new LocalModel(settings);
             Text = "Local Wispr"; BackColor = Theme.Paper; ForeColor = Theme.Ink;
-            Font = new Font("Segoe UI", 10); ClientSize = new Size(920, 700); MinimumSize = new Size(800, 640);
+            Font = new Font("Segoe UI", 10); ClientSize = new Size(920, 660); MinimumSize = new Size(800, 600);
             AutoScaleMode = AutoScaleMode.Dpi; StartPosition = FormStartPosition.CenterScreen;
             idleIcon = MakeIcon(Theme.Ink); recordingIcon = MakeIcon(Theme.Accent);
             processingIcon = MakeIcon(Color.FromArgb(199, 150, 51)); insertedIcon = MakeIcon(Color.FromArgb(65, 133, 86));
@@ -72,11 +77,11 @@ namespace LocalWispr {
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 160));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 47));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             Controls.Add(layout);
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4 };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -87,15 +92,15 @@ namespace LocalWispr {
             header.Controls.Add(new Label { Text = "●  On this PC", ForeColor = Theme.Muted, AutoSize = true, Anchor = AnchorStyles.Right }, 1, 0);
             settingsButton = Theme.Button("Settings"); settingsButton.MinimumSize = new Size(85, 34); settingsButton.Click += OpenSettings;
             header.Controls.Add(settingsButton, 2, 0);
-            activate = Theme.Button("Activate Wispr"); activate.Click += delegate { SetEnabled(!enabled); };
+            activate = Theme.Button("●  Wispr is on"); activate.Name = "wisprToggle"; activate.Click += delegate { SetEnabled(!enabled); };
             header.Controls.Add(activate, 3, 0); layout.Controls.Add(header, 0, 0);
             var control = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(0, 18, 0, 14) };
             control.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 142)); control.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            mic = new MicButton(); mic.Click += delegate { if (recorder.Recording) FinishRecording(); else StartRecording(false); }; control.Controls.Add(mic, 0, 0);
+            mic = new MicButton { Name = "microphone" }; mic.Click += delegate { if (recorder.Recording) FinishRecording(); else StartRecording(false); }; control.Controls.Add(mic, 0, 0);
             var controlText = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 12, 0, 0) };
-            headline = new Label { AutoSize = true, Font = new Font("Segoe UI", 24), Margin = new Padding(0, 0, 0, 10) };
+            headline = new Label { Name = "headline", AutoSize = true, Font = new Font("Segoe UI", 24), Margin = new Padding(0, 0, 0, 10) };
             hint = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(620, 0), Margin = new Padding(0, 0, 0, 8) };
-            status = new Label { AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9) };
+            status = new Label { Name = "status", AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9) };
             controlText.Controls.AddRange(new Control[] { headline, hint, status }); control.Controls.Add(controlText, 1, 0);
             layout.Controls.Add(control, 0, 1); layout.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Theme.Line }, 0, 2);
             var tools = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, Padding = new Padding(0, 8, 0, 0) };
@@ -104,25 +109,40 @@ namespace LocalWispr {
             outputLabel = new Label { Text = "CLEANED TEXT", AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9, FontStyle.Bold), Anchor = AnchorStyles.Left };
             tools.Controls.Add(outputLabel, 0, 0);
             retry = Theme.Button("Retry cleanup"); retry.Click += Retry; tools.Controls.Add(retry, 1, 0);
-            var clear = Theme.Button("Clear"); clear.Click += delegate { if (!busy && !recorder.Recording) { output.Clear(); outputLabel.Text = "CLEANED TEXT"; pendingTranscript = null; destination = null; error.Text = ""; RefreshState(); } };
-            tools.Controls.Add(clear, 2, 0);
-            var copy = Theme.Button("Copy text"); copy.Click += delegate { CopyText(); }; tools.Controls.Add(copy, 3, 0);
+            clearButton = Theme.Button("Clear"); clearButton.Click += delegate { if (!busy && !recorder.Recording) { output.Clear(); outputLabel.Text = "CLEANED TEXT"; pendingTranscript = null; destination = null; error.Text = ""; RefreshState(); } };
+            tools.Controls.Add(clearButton, 2, 0);
+            copyButton = Theme.Button("Copy text"); copyButton.Click += delegate { CopyText(); }; tools.Controls.Add(copyButton, 3, 0);
             layout.Controls.Add(tools, 0, 3);
-            output = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-                BorderStyle = BorderStyle.None, BackColor = Theme.Paper, ForeColor = Theme.Ink, Font = new Font("Segoe UI", 19), Margin = new Padding(0, 12, 0, 10) };
-            layout.Controls.Add(output, 0, 4);
-            error = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Accent, AutoEllipsis = true, Padding = new Padding(0, 4, 0, 2) };
+            var workspace = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(24), Margin = new Padding(0, 0, 0, 12) };
+            output = new TextBox { Name = "output", Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+                BorderStyle = BorderStyle.None, BackColor = Color.White, ForeColor = Theme.Ink, Font = new Font("Segoe UI", 19) };
+            emptyState = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.Muted,
+                Font = new Font("Segoe UI", 14), Text = "Your words will appear here.\n\nSpeak with the shortcut in another app,\nor click the microphone for a preview." };
+            workspace.Controls.Add(output); workspace.Controls.Add(emptyState);
+            layout.Controls.Add(workspace, 0, 4);
+            error = new Label { Name = "error", Dock = DockStyle.Fill, AutoSize = true, ForeColor = Theme.Accent, MaximumSize = new Size(840, 0), Padding = new Padding(0, 4, 0, 12) };
+            error.TextChanged += delegate { error.Visible = error.Text.Length > 0; };
             layout.Controls.Add(error, 0, 5);
-            var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-            modelButton = Theme.Button("Start Qwen 0.8B"); modelButton.Click += StartModel;
-            testButton = Theme.Button("Test typing…"); testButton.Click += TestTyping;
-            cleanupTestButton = Theme.Button("Test cleanup"); cleanupTestButton.Click += TestCleanup;
-            footer.Controls.AddRange(new Control[] { modelButton, testButton, cleanupTestButton }); layout.Controls.Add(footer, 0, 6);
+            var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3 };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            modelStatus = new Label { Name = "modelStatus", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, ForeColor = Theme.Muted };
+            retrySetup = Theme.Button("Retry setup"); retrySetup.Name = "retrySetup";
+            retrySetup.Click += async delegate { if (!startingModel && !loadingSpeech && !busy && !recorder.Recording && !testing) await InitializeModels(); };
+            toolsButton = Theme.Button("Tools");
+            var diagnostics = new ContextMenuStrip();
+            testTypingMenu = new ToolStripMenuItem("Test typing…", null, TestTyping);
+            testCleanupMenu = new ToolStripMenuItem("Test cleanup", null, TestCleanup);
+            diagnostics.Items.Add(testTypingMenu); diagnostics.Items.Add(testCleanupMenu);
+            diagnostics.Items.Add(new ToolStripSeparator());
+            diagnostics.Items.Add("Quit Local Wispr", null, delegate { exiting = true; Close(); });
+            toolsButton.Click += delegate { diagnostics.Show(toolsButton, new Point(0, toolsButton.Height)); };
+            footer.Controls.Add(modelStatus, 0, 0); footer.Controls.Add(retrySetup, 1, 0); footer.Controls.Add(toolsButton, 2, 0); layout.Controls.Add(footer, 0, 6);
             detail = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9), Padding = new Padding(0, 7, 0, 0), AutoEllipsis = true };
             layout.Controls.Add(detail, 0, 7);
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Local Wispr", null, delegate { Restore(); });
-            menu.Items.Add("Activate / pause", null, delegate { SetEnabled(!enabled); });
+            toggleMenu = new ToolStripMenuItem("Pause Wispr", null, delegate { SetEnabled(!enabled); }); menu.Items.Add(toggleMenu);
             menu.Items.Add("Quit Local Wispr", null, delegate { exiting = true; Close(); });
             tray = new NotifyIcon { Icon = idleIcon, Text = "Local Wispr", Visible = true, ContextMenuStrip = menu };
             tray.DoubleClick += delegate { Restore(); };
@@ -133,11 +153,12 @@ namespace LocalWispr {
                     else if (!down && recorder.Recording && fromShortcut) FinishRecording();
                 });
             };
-            try { keyboard.Start(); } catch (Exception ex) { error.Text = ex.Message; }
+            try { keyboard.Start(); } catch (Exception ex) { keyboardError = ex.Message; }
             timer = new System.Windows.Forms.Timer { Interval = 100 };
             timer.Tick += Tick; timer.Start();
-            Shown += async delegate { await InitializeSpeech(); await CheckModel(); };
+            Shown += async delegate { await InitializeModels(); };
             FormClosing += HandleClosing;
+            output.TextChanged += delegate { RefreshState(); };
             RefreshState();
         }
         private static Icon MakeIcon(Color color) {
@@ -145,31 +166,36 @@ namespace LocalWispr {
         }
         private void SetEnabled(bool value) {
             if (recorder.Recording && !value) FinishRecording();
-            enabled = value; keyboard.Enabled = enabled && !settingsOpen; RefreshState();
+            enabled = value; RefreshState();
+        }
+        private async Task InitializeModels() {
+            error.Text = ""; speechError = null; modelError = null;
+            await Task.WhenAll(InitializeSpeech(), InitializeModel());
+            if (exiting) return;
+            error.Text = String.Join(" ", new[] { keyboardError, speechError, modelError }.Where(message => !String.IsNullOrEmpty(message)));
+            RefreshState();
         }
         private async Task InitializeSpeech() {
             loadingSpeech = true; RefreshState();
-            try { await speech.Load(settings); }
-            catch (Exception ex) { if (!exiting) error.Text = ex.Message; }
+            try { if (!speech.Ready) await speech.Load(settings); }
+            catch (Exception ex) { if (!exiting) speechError = ex.Message; }
             finally { loadingSpeech = false; if (!exiting) RefreshState(); }
         }
-        private async Task CheckModel() {
+        private async Task InitializeModel() {
+            startingModel = true; modelReady = false; RefreshState();
             try {
-                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4))) await model.Check(timeout.Token);
-                modelReady = true;
-            } catch (Exception) { modelReady = false; }
-            if (!exiting) RefreshState();
-        }
-        private async void StartModel(object sender, EventArgs args) {
-            if (startingModel || busy || recorder.Recording) return;
-            startingModel = true; error.Text = ""; RefreshState();
-            try { await model.Start(lifetime.Token); modelReady = true; settings.Save(); }
-            catch (Exception ex) { if (!exiting) error.Text = ex.Message; modelReady = false; }
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
+                    timeout.CancelAfter(TimeSpan.FromMinutes(4));
+                    await model.EnsureReady(timeout.Token);
+                }
+                if (!exiting) modelReady = true;
+            } catch (OperationCanceledException) { if (!exiting) modelError = "Qwen took too long to load. Check Settings, then choose Retry setup."; }
+            catch (Exception ex) { if (!exiting) modelError = ex.Message; }
             finally { startingModel = false; if (!exiting) RefreshState(); }
         }
         private void StartRecording(bool shortcut) {
             if (busy || startingModel || loadingSpeech || recorder.Recording || testing || settingsOpen) return;
-            if (!speech.Ready || !modelReady) { error.Text = "Load speech and start Qwen first. Open Settings if a model path needs changing."; return; }
+            if (!speech.Ready || !modelReady) { error.Text = "Wispr is getting ready. Check Settings if setup needs attention."; return; }
             try {
                 destination = shortcut && settings.AutoInsert ? TextInsertion.Capture() : null;
                 recorder.Start(settings.Microphone);
@@ -232,13 +258,15 @@ namespace LocalWispr {
             if (busy || recorder.Recording || startingModel || loadingSpeech || testing) return;
             settingsOpen = true; keyboard.Enabled = false;
             string oldPython = settings.PythonPath, oldSpeech = settings.SpeechModelPath;
+            string oldServer = settings.ServerPath, oldWeights = settings.ModelPath, oldEndpoint = settings.ApiBase, oldModelId = settings.ModelId;
             using (var dialog = new SettingsForm(settings, keyboard)) {
                 dialog.ShowDialog(this);
                 keyboard.Key = settings.Hotkey;
-                settingsOpen = false; keyboard.Enabled = enabled;
+                settingsOpen = false;
                 if (dialog.Saved) {
-                    if (!speech.Ready || oldPython != settings.PythonPath || oldSpeech != settings.SpeechModelPath) await InitializeSpeech();
-                    await CheckModel();
+                    if (oldPython != settings.PythonPath || oldSpeech != settings.SpeechModelPath) speech.Dispose();
+                    if (oldServer != settings.ServerPath || oldWeights != settings.ModelPath || oldEndpoint != settings.ApiBase || oldModelId != settings.ModelId) model.Stop();
+                    await InitializeModels();
                 }
             }
             RefreshState();
@@ -284,24 +312,46 @@ namespace LocalWispr {
         }
         private string LanguageName() { return settings.Language == "th" ? "Thai" : settings.Language == "" ? "Auto language" : "English"; }
         private void RefreshState() {
+            if (exiting || IsDisposed) return;
             bool recording = recorder.Recording;
-            headline.Text = recording ? "Listening to you" : busy ? "Finding your words" : "Hold " + settings.HotkeyName + " to speak";
-            hint.Text = recording ? "Release your shortcut key, or click stop, when finished." : busy ? phase : "Click a text field in another app. Hold to record; release to insert.";
-            status.Text = loadingSpeech ? "Loading offline speech model…" : startingModel ? "Loading Qwen 3.5 0.8B…" : busy ? phase :
-                !speech.Ready ? "Speech model needs setup" : !modelReady ? "Speech ready · Start Qwen 0.8B" : enabled ? "●  Ready when you are" : "Models ready · Activate Wispr, or click the microphone for preview";
-            mic.Enabled = recording || (!busy && speech.Ready && modelReady && !startingModel && !testing);
+            bool loading = loadingSpeech || startingModel;
+            bool ready = speech.Ready && modelReady && !loading;
+            headline.Text = recording ? "Listening to you" : busy ? "Finding your words" : loading ? "Getting ready…" : !ready ? "Let's finish setup" :
+                enabled ? "Hold " + settings.HotkeyName + " to speak" : "Wispr is paused";
+            hint.Text = recording ? "Release your shortcut key, or click stop, when finished." : busy ? phase : loading ? "Your local models are loading. You'll be ready to speak in a moment." :
+                !ready ? "Open Settings to check your local models, then retry setup." : !enabled ? "Resume Wispr to use your shortcut, or click the microphone for a preview." :
+                "Click a text field in another app. Hold to record; release to insert.";
+            if (!recording) status.Text = loading ? "Loading " + (loadingSpeech && startingModel ? "speech and Qwen…" : loadingSpeech ? "speech…" : "Qwen…") :
+                busy ? phase : !ready ? "Setup needs attention" : enabled ? "●  Ready when you are  ·  " + LanguageName() : "Shortcut paused  ·  Models stay ready";
+            status.ForeColor = ready && enabled && !busy ? Theme.Ready : Theme.Muted;
+            keyboard.Enabled = enabled && ready && !settingsOpen && !testing && keyboardError == null;
+            mic.Enabled = recording || (!busy && ready && !testing);
             mic.Recording = recording; mic.Invalidate();
-            activate.Text = enabled ? "●  Wispr is on" : "Activate Wispr";
-            activate.ForeColor = enabled ? Theme.Accent : Theme.Ink;
-            settingsButton.Enabled = !busy && !recording && !startingModel && !loadingSpeech && !testing;
-            modelButton.Enabled = !busy && !recording && !startingModel && !testing;
-            modelButton.Text = startingModel ? "Loading Qwen…" : modelReady ? "Check / start Qwen 0.8B" : "Start Qwen 0.8B";
+            activate.Text = enabled ? "●  Wispr is on" : "Resume Wispr";
+            activate.AccessibleName = enabled ? "Pause Wispr" : "Resume Wispr";
+            activate.ForeColor = enabled ? Theme.Ready : Theme.Ink;
+            activate.BackColor = enabled ? Theme.ReadySurface : Color.White;
+            toggleMenu.Text = enabled ? "Pause Wispr" : "Resume Wispr";
+            settingsButton.Enabled = !busy && !recording && !loading && !testing;
+            retrySetup.Visible = !loading && !ready;
+            retrySetup.Enabled = !busy && !recording && !testing;
+            modelStatus.Text = (loadingSpeech ? "Speech loading…" : speech.Ready ? "Speech ready" : "Speech needs setup") + "  ·  " +
+                (startingModel ? "Qwen loading…" : modelReady ? "Qwen ready in memory" : "Qwen needs setup");
+            modelStatus.ForeColor = ready ? Theme.Ready : Theme.Muted;
+            retry.Visible = !String.IsNullOrEmpty(pendingTranscript);
             retry.Enabled = !busy && !recording && !String.IsNullOrEmpty(pendingTranscript);
-            testButton.Enabled = !busy && !recording && !testing;
-            cleanupTestButton.Enabled = !busy && !recording && !testing && !startingModel && modelReady;
-            tray.Icon = recording ? recordingIcon : busy || startingModel || loadingSpeech ? processingIcon : indicatorUntil > DateTime.UtcNow ? insertedIcon : idleIcon;
-            tray.Text = recording ? "Local Wispr · Listening" : busy ? "Local Wispr · Processing" : "Local Wispr · " + (enabled ? "Ready" : "Paused");
-            if (!busy && !recording && !detail.Text.StartsWith("Processed")) detail.Text = LanguageName() + "  ·  Whisper small (CPU)  →  Qwen 3.5 0.8B  ·  Audio stays in memory";
+            copyButton.Enabled = output.TextLength > 0;
+            clearButton.Enabled = output.TextLength > 0 && !busy && !recording;
+            emptyState.Visible = output.TextLength == 0;
+            if (emptyState.Visible) emptyState.BringToFront();
+            error.Visible = error.Text.Length > 0;
+            testTypingMenu.Enabled = !busy && !recording && !testing && !loading;
+            testCleanupMenu.Enabled = testTypingMenu.Enabled && modelReady;
+            toolsButton.Enabled = testTypingMenu.Enabled;
+            tray.Icon = recording ? recordingIcon : busy || loading ? processingIcon : indicatorUntil > DateTime.UtcNow ? insertedIcon : idleIcon;
+            tray.Text = recording ? "Local Wispr · Listening" : loading ? "Local Wispr · Loading models" : busy ? "Local Wispr · Processing" :
+                !ready ? "Local Wispr · Setup needed" : "Local Wispr · " + (enabled ? "Ready" : "Paused");
+            if (!busy && !recording && !detail.Text.StartsWith("Processed")) detail.Text = "On this PC  ·  Audio stays in memory  ·  Close to keep Wispr in the tray";
         }
         private void Restore() { Show(); WindowState = FormWindowState.Normal; Activate(); }
         private void HandleClosing(object sender, FormClosingEventArgs args) {

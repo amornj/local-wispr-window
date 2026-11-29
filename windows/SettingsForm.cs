@@ -58,7 +58,7 @@ namespace LocalWispr {
             var find = Theme.Button("Find model IDs"); find.Click += FindModels; Row("Model ID", modelId, find);
             apiKey = Input(settings.GetApiKey()); apiKey.UseSystemPasswordChar = true; Row("API key (optional)", apiKey, null);
             var hint = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(630, 0),
-                Text = "Start Qwen 0.8B from the main window. Existing Ollama weights are detected automatically; Ollama itself does not need to be running. The dedicated server needs no API key." };
+                Text = "Qwen loads automatically when Wispr opens and stays in memory until you quit. Existing Ollama weights are detected automatically; Ollama itself does not need to be running. The dedicated server needs no API key." };
             Wide(hint);
             server = Input(settings.ServerPath); Row("llama-server.exe", server, Browse(server, false, "Executable|*.exe"));
             gguf = Input(settings.ModelPath); Row("Qwen 0.8B weights", gguf, Browse(gguf, false, "Model weights|*.gguf;sha256-*|All files|*.*"));

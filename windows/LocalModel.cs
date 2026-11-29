@@ -74,6 +74,24 @@ namespace LocalWispr {
             if (!ids.Contains(settings.ModelId))
                 throw new InvalidOperationException("Choose the model ID reported by this server in Settings → Find model IDs.");
         }
+        public async Task EnsureReady(CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            // Reuse an already loaded model, including a user-managed local server.
+            try {
+                using (var probe = CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                    probe.CancelAfter(TimeSpan.FromSeconds(4));
+                    await Check(probe.Token).ConfigureAwait(false);
+                    return;
+                }
+            } catch (HttpRequestException) { }
+            catch (OperationCanceledException) { token.ThrowIfCancellationRequested(); }
+
+            Uri endpoint = ValidateBase(settings.ApiBase);
+            if (endpoint != ValidateBase(Settings.CleanupApiBase) || settings.ModelId != Settings.CleanupModelId)
+                throw new InvalidOperationException("Your local Qwen server is unavailable. Check its address in Settings, then choose Retry setup.");
+            // Only the app's dedicated backend may be started automatically.
+            await Start(token).ConfigureAwait(false);
+        }
         public async Task<string> Clean(string transcript, CancellationToken token) {
             if (String.IsNullOrWhiteSpace(transcript)) throw new InvalidOperationException("No speech was detected.");
             int budget = Math.Min(1536, Math.Max(128, Encoding.UTF8.GetByteCount(transcript) / 2 + 64));
@@ -148,6 +166,7 @@ namespace LocalWispr {
             catch (Exception) { throw new InvalidOperationException("The model returned no usable cleaned text. Retry cleanup."); }
         }
         public async Task Start(CancellationToken token) {
+            token.ThrowIfCancellationRequested();
             if (!File.Exists(settings.ServerPath) || !File.Exists(settings.ModelPath))
                 throw new InvalidOperationException("Choose llama-server.exe and the Qwen 3.5 0.8B weights in Settings. Install the model with: ollama pull qwen3.5:0.8b");
             if (ownedServer != null && !ownedServer.HasExited) { await Check(token); return; }
@@ -158,7 +177,7 @@ namespace LocalWispr {
             } finally { listener.Stop(); }
             var start = new ProcessStartInfo(settings.ServerPath,
                 "-m " + Quote(settings.ModelPath) + " --host 127.0.0.1 --port 18392 --alias " + Settings.CleanupModelId +
-                " -c 4096 -np 1 -ngl auto -fa on --jinja --reasoning off --reasoning-budget 0 --no-agent --no-webui --log-disable");
+                " -c 4096 -np 1 -ngl auto -fa on --jinja --reasoning off --reasoning-budget 0 --sleep-idle-seconds -1 --no-agent --no-webui --log-disable");
             start.UseShellExecute = false; start.CreateNoWindow = true;
             start.RedirectStandardOutput = true; start.RedirectStandardError = true;
             start.WorkingDirectory = Path.GetDirectoryName(settings.ServerPath);

@@ -31,23 +31,25 @@ In **Settings**, select the Python executable and speech folder if needed. A com
    ```
 
 2. Download a Windows x64 server build from [llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases). Extract it, keeping its DLLs together, and choose `llama-server.exe` in Settings. A compatible Unsloth server can also be selected. Use a build that supports Qwen 3.5 and the server arguments used in `LocalModel.cs`.
-3. Run `dist\LocalWispr-Windows\LocalWispr.exe` and click **Start Qwen 0.8B**.
+3. Run `dist\LocalWispr-Windows\LocalWispr.exe`. Speech and Qwen load automatically; the window shows their progress and switches to **Ready when you are** when both are loaded.
 
 The app reuses `qwen3.5:0.8b` text GGUF weights from the Ollama cache; Ollama does not need to be running. `OLLAMA_MODELS` is honored. A separately downloaded Qwen 3.5 0.8B GGUF can also be selected in Settings. Vision projectors and draft-model layers are excluded from discovery.
 
-The server executable is discovered beside the app, under `tools\llama` in the checkout, on `PATH`, or in the existing per-user Unsloth installation. Saved valid paths take priority. The dedicated server binds to `127.0.0.1:18392`, uses a 4096-token context and automatic GPU placement, and disables reasoning. The app stops only the processes it started.
+The server executable is discovered beside the app, under `tools\llama` in the checkout, on `PATH`, or in the existing per-user Unsloth installation. Saved valid paths take priority. The dedicated server binds to `127.0.0.1:18392`, uses a 4096-token context and automatic GPU placement, and disables reasoning and idle sleep. Qwen stays in memory while Wispr is open, paused or in the tray. Quitting stops only the processes the app started.
 
 Alternatively, enter an existing local llama.cpp-compatible Qwen server's `/v1` address and model ID. **Find model IDs** queries `/v1/models`. Optional API keys use Windows DPAPI protection for the current user. Remote hosts and redirects are rejected, and requests ignore system HTTP proxies.
 
 ## Dictate
 
-1. Start Qwen, wait for the speech model to load, then click **Activate Wispr**.
+1. Open Local Wispr. Wispr is already on, and both models load together. Wait for **Ready when you are**; no start or activation step is needed.
 2. Click a text field in another app, hold **Right Ctrl**, speak, then release.
 3. Keep the field and cursor in place until recognition and cleanup finish.
 
-The microphone button records a preview inside Wispr. **Copy text** copies the displayed result. **Test cleanup** checks a fixed phrase without recording. **Test typing…** gives you five seconds to focus another text field, then inserts a fixed sentence.
+The microphone button records a preview inside Wispr. **Copy text** copies the displayed result. The **Tools** menu contains **Test cleanup**, which checks a fixed phrase without recording, and **Test typing…**, which gives you five seconds to focus another text field before inserting a fixed sentence.
 
-Closing the window keeps the app in the system tray. Right-click the tray icon and choose **Quit Local Wispr** to exit. Click **Wispr is on** to pause the dictation shortcut.
+Closing the window keeps the app in the system tray with both models ready. Right-click the tray icon and choose **Quit Local Wispr** to exit. Click **Wispr is on** to pause the shortcut, or **Resume Wispr** to turn it back on immediately. Each fresh launch starts enabled. Turning Wispr on enables the shortcut; the microphone records only while holding the shortcut or using the preview button.
+
+If a dependency cannot load, the main window explains the problem and shows **Retry setup**. Correct its paths or endpoint in **Settings**, then save; the app retries automatically. An existing configured local server is reused. A custom endpoint that is unavailable is reported instead of being replaced with the dedicated server.
 
 ## Keyboard and microphone
 
@@ -78,6 +80,9 @@ The selected key is reserved for dictation while Wispr is active. Detection obse
 .\.build\windows-tests\WindowsTests.exe --speech
 .\.build\windows-tests\WindowsTests.exe --voice
 .\.build\windows-tests\WindowsTests.exe --model
+
+# Verify automatic startup and pause/resume using the real local dependencies.
+.\.build\windows-tests\WindowsTests.exe --startup
 
 # Optional visible runner: starts Qwen and tests English, Thai and generated speech.
 .\.build\windows-tests\WindowsVerification.exe
