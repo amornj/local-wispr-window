@@ -66,7 +66,7 @@ namespace LocalWispr {
         private int focusTick;
         public MainForm(Settings settings) {
             this.settings = settings; model = new LocalModel(settings);
-            Text = "Local Wispr"; BackColor = Theme.Paper; ForeColor = Theme.Ink;
+            Text = "Local Wispr Lightweight"; BackColor = Theme.Paper; ForeColor = Theme.Ink;
             Font = new Font("Segoe UI", 10); ClientSize = new Size(920, 660); MinimumSize = new Size(800, 600);
             AutoScaleMode = AutoScaleMode.Dpi; StartPosition = FormStartPosition.CenterScreen;
             idleIcon = MakeIcon(Theme.Ink); recordingIcon = MakeIcon(Theme.Accent);
@@ -89,7 +89,7 @@ namespace LocalWispr {
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 142));
             header.Controls.Add(new Label { Text = "Local Wispr", Font = new Font("Segoe UI", 23, FontStyle.Bold), AutoSize = true, ForeColor = Theme.Ink }, 0, 0);
-            header.Controls.Add(new Label { Text = "●  On this PC", ForeColor = Theme.Muted, AutoSize = true, Anchor = AnchorStyles.Right }, 1, 0);
+            header.Controls.Add(new Label { Text = "●  Offline", ForeColor = Theme.Muted, AutoSize = true, Anchor = AnchorStyles.Right }, 1, 0);
             settingsButton = Theme.Button("Settings"); settingsButton.MinimumSize = new Size(85, 34); settingsButton.Click += OpenSettings;
             header.Controls.Add(settingsButton, 2, 0);
             activate = Theme.Button("●  Wispr is on"); activate.Name = "wisprToggle"; activate.Click += delegate { SetEnabled(!enabled); };
@@ -213,7 +213,7 @@ namespace LocalWispr {
                 Array.Clear(pcm, 0, pcm.Length);
                 if (String.IsNullOrWhiteSpace(raw)) throw new InvalidOperationException("No speech detected. Try speaking closer to the microphone.");
                 pendingTranscript = raw; await Cleanup();
-                detail.Text = "Processed locally in " + clock.Elapsed.TotalSeconds.ToString("0.0") + " s  ·  " + LanguageName() + "  ·  Qwen 3.5 0.8B";
+                detail.Text = "Processed locally in " + clock.Elapsed.TotalSeconds.ToString("0.0") + " s  ·  " + LanguageName() + "  ·  Qwen 2.5 0.5B";
             } catch (Exception ex) {
                 if (!exiting) {
                     error.Text = ex.Message;

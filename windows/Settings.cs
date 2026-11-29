@@ -10,8 +10,9 @@ using System.Web.Script.Serialization;
 
 namespace LocalWispr {
     public sealed class Settings {
-        public const string CleanupModelId = "local-wispr-qwen-0.8b";
-        public const string CleanupApiBase = "http://127.0.0.1:18392/v1";
+        public const string CleanupModelId = "local-wispr-qwen2.5-0.5b";
+        public const int ServerPort = 18393;
+        public const string CleanupApiBase = "http://127.0.0.1:18393/v1";
         public int ConfigurationVersion = 0;
         public string PythonPath = "";
         public string SpeechModelPath = "";
@@ -28,7 +29,7 @@ namespace LocalWispr {
         public int Microphone = -1;
 
         public static string DataDirectory {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalWispr"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalWisprLightweight"); }
         }
         public static Settings Load() {
             Settings result = new Settings();
@@ -42,33 +43,51 @@ namespace LocalWispr {
             return result;
         }
         internal void MigrateCleanupModel() {
-            if (ConfigurationVersion >= 2) return;
+            if (ConfigurationVersion >= 3) { ApiBase = CleanupApiBase; ModelId = CleanupModelId; ProtectedApiKey = ""; return; }
             // Replace the previous cleanup backend while preserving speech/input preferences.
             ApiBase = CleanupApiBase; ModelId = CleanupModelId;
             ModelPath = ""; ProtectedApiKey = "";
-            ConfigurationVersion = 2;
+            ConfigurationVersion = 3;
         }
         public void Discover() {
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string application = AppDomain.CurrentDomain.BaseDirectory;
-            string searchPath = Environment.GetEnvironmentVariable("PATH");
-            if (!File.Exists(PythonPath))
-                PythonPath = RuntimePaths.FindPython(application, home, searchPath, Environment.GetEnvironmentVariable("VIRTUAL_ENV"));
-            if (!RuntimePaths.IsSpeechModel(SpeechModelPath))
-                SpeechModelPath = RuntimePaths.FindSpeechModel(application, HubDirectory(home));
-            if (!File.Exists(ModelPath))
-                ModelPath = FindQwenModel(home);
-            if (!File.Exists(ServerPath))
-                ServerPath = RuntimePaths.FindServer(application, home, searchPath);
+            Discover(AppDomain.CurrentDomain.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         }
-        private static string HubDirectory(string home) {
-            return RuntimePaths.HubDirectory(home, Environment.GetEnvironmentVariable("HF_HUB_CACHE"),
+        internal void Discover(string applicationDirectory, string home) {
+            PythonPath = Resolve(PythonPath, applicationDirectory);
+            SpeechModelPath = Resolve(SpeechModelPath, applicationDirectory);
+            ServerPath = Resolve(ServerPath, applicationDirectory);
+            ModelPath = Resolve(ModelPath, applicationDirectory);
+            string hub = RuntimePaths.HubDirectory(home, Environment.GetEnvironmentVariable("HF_HUB_CACHE"),
                 Environment.GetEnvironmentVariable("HUGGINGFACE_HUB_CACHE"), Environment.GetEnvironmentVariable("HF_HOME"));
+            if (!File.Exists(PythonPath)) {
+                PythonPath = Path.Combine(applicationDirectory, "runtime", "python", "python.exe");
+                if (!File.Exists(PythonPath)) PythonPath = RuntimePaths.FindPython(applicationDirectory, home,
+                    Environment.GetEnvironmentVariable("PATH"), Environment.GetEnvironmentVariable("VIRTUAL_ENV"));
+            }
+            if (!RuntimePaths.IsSpeechModel(SpeechModelPath)) {
+                SpeechModelPath = Path.Combine(applicationDirectory, "models", "whisper-tiny");
+                if (!RuntimePaths.IsSpeechModel(SpeechModelPath))
+                    SpeechModelPath = RuntimePaths.FindSnapshot(hub, "models--Systran--faster-whisper-tiny", "model.bin");
+                if (String.IsNullOrEmpty(SpeechModelPath))
+                    SpeechModelPath = RuntimePaths.FindSnapshot(hub, "models--Systran--faster-whisper-small", "model.bin");
+            }
+            if (!File.Exists(ModelPath)) {
+                ModelPath = Path.Combine(applicationDirectory, "models", "qwen2.5-0.5b-instruct-q4_k_m.gguf");
+                if (!File.Exists(ModelPath)) ModelPath = FindQwenModel(home);
+            }
+            if (!File.Exists(ServerPath)) {
+                ServerPath = Path.Combine(applicationDirectory, "runtime", "llama", "llama-server.exe");
+                if (!File.Exists(ServerPath))
+                ServerPath = Path.Combine(home, ".unsloth", "llama.cpp", "build", "bin", "Release", "llama-server.exe");
+            }
+        }
+        private static string Resolve(string path, string directory) {
+            return String.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) ? path : Path.Combine(directory, path);
         }
         internal static string FindQwenModel(string home) {
             string ollama = Environment.GetEnvironmentVariable("OLLAMA_MODELS");
             if (String.IsNullOrWhiteSpace(ollama)) ollama = Path.Combine(home, ".ollama", "models");
-            string manifest = Path.Combine(ollama, "manifests", "registry.ollama.ai", "library", "qwen3.5", "0.8b");
+            string manifest = Path.Combine(ollama, "manifests", "registry.ollama.ai", "library", "qwen2.5", "0.5b");
             if (File.Exists(manifest)) {
                 try {
                     var data = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(manifest)) as Dictionary<string, object>;
@@ -81,12 +100,22 @@ namespace LocalWispr {
                     }
                 } catch (Exception) { /* Try a separately cached GGUF instead. */ }
             }
-            string hub = HubDirectory(home);
-            foreach (string quant in new[] { "*Q8_0*.gguf", "*Q4_K_M*.gguf", "*Q4*.gguf", "*.gguf" }) {
-                string match = RuntimePaths.FindSnapshot(hub, "models--unsloth--Qwen3.5-0.8B-GGUF", quant);
+            string hub = Path.Combine(home, ".cache", "huggingface", "hub");
+            foreach (string quant in new[] { "*q4_k_m*.gguf", "*q8_0*.gguf", "*.gguf" }) {
+                string match = FindSnapshot(hub, "models--Qwen--Qwen2.5-0.5B-Instruct-GGUF", quant);
                 if (!String.IsNullOrEmpty(match)) return match;
             }
             return "";
+        }
+        private static string FindSnapshot(string hub, string repo, string pattern) {
+            string root = Path.Combine(hub, repo, "snapshots");
+            if (!Directory.Exists(root)) return "";
+            try {
+                string match = Directory.GetFiles(root, pattern, SearchOption.AllDirectories)
+                    .Where(p => pattern == "model.bin" || (Path.GetFileName(p).IndexOf("mmproj", StringComparison.OrdinalIgnoreCase) < 0 && Path.GetFileName(p).IndexOf("draft", StringComparison.OrdinalIgnoreCase) < 0))
+                    .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+                return match == null ? "" : (pattern == "model.bin" ? Path.GetDirectoryName(match) : match);
+            } catch (IOException) { return ""; } catch (UnauthorizedAccessException) { return ""; }
         }
         public string GetApiKey() {
             if (String.IsNullOrEmpty(ProtectedApiKey)) return "";
@@ -101,7 +130,15 @@ namespace LocalWispr {
             Directory.CreateDirectory(DataDirectory);
             string path = Path.Combine(DataDirectory, "settings.json");
             string temp = path + ".tmp";
-            File.WriteAllText(temp, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false));
+            var serializer = new JavaScriptSerializer();
+            var data = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(this));
+            string directory = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\') + "\\";
+            foreach (string key in new[] { "PythonPath", "SpeechModelPath", "ServerPath", "ModelPath" }) {
+                string storedPath = Convert.ToString(data[key]);
+                if (!String.IsNullOrEmpty(storedPath) && storedPath.StartsWith(directory, StringComparison.OrdinalIgnoreCase))
+                    data[key] = storedPath.Substring(directory.Length);
+            }
+            File.WriteAllText(temp, serializer.Serialize(data), new UTF8Encoding(false));
             if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
         }
     }

@@ -22,8 +22,8 @@ namespace LocalWispr {
                 using (var speech = new SpeechWorker())
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3))) {
                     try {
-                        result.AppendText("Starting Qwen 3.5 0.8B…\r\n");
-                        await api.EnsureReady(timeout.Token); result.AppendText("PASS: Qwen 3.5 0.8B API ready.\r\n");
+                        result.AppendText("Starting Qwen 2.5 0.5B…\r\n");
+                        await api.EnsureReady(timeout.Token); result.AppendText("PASS: Qwen 2.5 0.5B API ready.\r\n");
                         var clock = System.Diagnostics.Stopwatch.StartNew();
                         result.AppendText("Testing three-word dictation…\r\n");
                         string text = await api.Clean("hello good morning", timeout.Token);

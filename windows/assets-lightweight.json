@@ -1,0 +1,25 @@
+{
+  "qwen": {
+    "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/21ef230/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+    "sha256": "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653",
+    "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+  },
+  "speech": {
+    "repo": "Systran/faster-whisper-tiny",
+    "revision": "c9223c2b2e52ca78e2d41e57ff1a8308d8fc9bb6",
+    "model_sha256": "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1",
+    "files": [
+      "model.bin",
+      "config.json",
+      "tokenizer.json",
+      "vocabulary.txt"
+    ]
+  },
+  "llama": {
+    "url": "https://github.com/unslothai/llama.cpp/releases/download/b12676-mix-c32dcc8/app-b12676-mix-c32dcc8-windows-x64-cpu.zip",
+    "sha256": "8084048689394e372d286f18b44c817c853b0c6d92b8fca1f0cc34874b8fc344",
+    "source_commit": "ae3eafa9f640827640a8b0dfae5f588eaa6cee86",
+    "binary_build_commit": "6a74164b3",
+    "license_url": "https://raw.githubusercontent.com/unslothai/llama.cpp/ae3eafa9f640827640a8b0dfae5f588eaa6cee86/LICENSE"
+  }
+}

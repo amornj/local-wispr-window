@@ -72,7 +72,7 @@ namespace LocalWispr {
         public async Task Check(CancellationToken token) {
             string[] ids = await Models(token).ConfigureAwait(false);
             if (!ids.Contains(settings.ModelId))
-                throw new InvalidOperationException("Choose the model ID reported by this server in Settings → Find model IDs.");
+                throw new InvalidOperationException("The running server is not the Lightweight Qwen 2.5 0.5B model. Quit its previous instance and reopen the complete ZIP's app.");
         }
         public async Task EnsureReady(CancellationToken token) {
             token.ThrowIfCancellationRequested();
@@ -102,7 +102,7 @@ namespace LocalWispr {
         private async Task<string> CleanAttempt(string transcript, int budget, CancellationToken token) {
             var body = new Dictionary<string, object> {
                 { "model", settings.ModelId }, { "stream", false }, { "temperature", 0.0 }, { "top_p", 0.8 },
-                { "top_k", 20 }, { "min_p", 0.0 }, { "reasoning_budget_tokens", 0 },
+                { "top_k", 20 }, { "min_p", 0.0 },
                 { "enable_tools", false }, { "tool_choice", "none" },
                 // Use the model's own prompt protocol, avoiding the server's chat parser.
                 // Qwen ChatML with a non-thinking assistant prefix for short editing tasks.
@@ -124,7 +124,7 @@ namespace LocalWispr {
             string data = new JavaScriptSerializer().Serialize(transcript);
             return "<|im_start|>system\n" + rules + "<|im_end|>\n" +
                 "<|im_start|>user\n" + data + "<|im_end|>\n" +
-                "<|im_start|>assistant\n<think>\n\n</think>\n\n";
+                "<|im_start|>assistant\n";
         }
         private static string ResponseInfo(Dictionary<string, object> response) {
             try {
@@ -168,23 +168,25 @@ namespace LocalWispr {
         public async Task Start(CancellationToken token) {
             token.ThrowIfCancellationRequested();
             if (!File.Exists(settings.ServerPath) || !File.Exists(settings.ModelPath))
-                throw new InvalidOperationException("Choose llama-server.exe and the Qwen 3.5 0.8B weights in Settings. Install the model with: ollama pull qwen3.5:0.8b");
+                throw new InvalidOperationException("Bundled Qwen files are missing. Extract the complete Lightweight ZIP and open LocalWispr.exe from that folder.");
+            ModelWeights.Validate(settings.ModelPath);
             if (ownedServer != null && !ownedServer.HasExited) { await Check(token); return; }
             // Never reuse an occupied port silently; a different model could be there.
-            var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 18392);
+            int serverPort = ValidateBase(settings.ApiBase).Port;
+            var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, serverPort);
             try { listener.Start(); } catch (System.Net.Sockets.SocketException) {
-                throw new InvalidOperationException("Port 18392 is already in use. Check the existing Qwen server or select its API address in Settings.");
+                throw new InvalidOperationException("The Lightweight model port is already in use. Quit its previous instance and reopen Local Wispr Lightweight.");
             } finally { listener.Stop(); }
             var start = new ProcessStartInfo(settings.ServerPath,
-                "-m " + Quote(settings.ModelPath) + " --host 127.0.0.1 --port 18392 --alias " + Settings.CleanupModelId +
-                " -c 4096 -np 1 -ngl auto -fa on --jinja --reasoning off --reasoning-budget 0 --sleep-idle-seconds -1 --no-agent --no-webui --log-disable");
+                "-m " + Quote(settings.ModelPath) + " --host 127.0.0.1 --port " + serverPort + " --alias " + Settings.CleanupModelId +
+                " -c 4096 -np 1 -ngl 0 --jinja --sleep-idle-seconds -1 --no-agent --no-webui --log-disable");
             start.UseShellExecute = false; start.CreateNoWindow = true;
             start.RedirectStandardOutput = true; start.RedirectStandardError = true;
             start.WorkingDirectory = Path.GetDirectoryName(settings.ServerPath);
             ownedServer = new Process { StartInfo = start };
             ownedServer.OutputDataReceived += delegate { }; ownedServer.ErrorDataReceived += delegate { };
             ownedServer.Start(); ownedServer.BeginOutputReadLine(); ownedServer.BeginErrorReadLine();
-            settings.ApiBase = Settings.CleanupApiBase; settings.ModelId = Settings.CleanupModelId;
+            settings.ModelId = Settings.CleanupModelId;
             settings.SetApiKey("");
             try {
                 for (int i = 0; i < 240; i++) {

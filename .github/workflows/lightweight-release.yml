@@ -1,0 +1,64 @@
+name: Lightweight Windows release
+
+on:
+  push:
+    branches: [lightweight]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lightweight-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.6'
+          architecture: x64
+      - name: Install pinned build dependencies
+        run: |
+          python -m pip install --only-binary=:all: --no-deps -r windows/requirements-lightweight.txt
+      - name: Build and verify the complete offline ZIP
+        shell: powershell
+        run: .\scripts\package-lightweight.ps1 -PythonPath python -DownloadAssets
+      - name: Keep downloadable build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalWispr-Lightweight-Windows-x64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          compression-level: 0
+          if-no-files-found: error
+      - name: Publish the complete app download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          $tag = 'lightweight-' + $env:RELEASE_SHA.Substring(0, 12)
+          $notes = @'
+          Extract the complete ZIP, open LocalWispr.exe, and wait for models to load. Right Ctrl dictation is already enabled.
+
+          Includes Qwen 2.5 0.5B Instruct Q4_K_M, multilingual Whisper tiny, a private speech runtime and a CPU model server. No Ollama, Python installation, API key or first-run model download is needed.
+
+          Whisper tiny favors size over accuracy; review names, numbers, Thai and medical terms. Windows x64 with .NET Framework 4.8. Unsigned community build; a SHA-256 checksum is provided.
+          '@
+          $notes | Set-Content -LiteralPath release-notes.md -Encoding utf8
+          $releaseAssets = @(Get-ChildItem -Path dist/*.zip,dist/*.sha256 | ForEach-Object { $_.FullName })
+          gh release view $tag --json id *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @releaseAssets --clobber
+          } else {
+            gh release create $tag @releaseAssets --target $env:RELEASE_SHA --title 'Local Wispr Lightweight for Windows' --notes-file release-notes.md --latest
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the complete ZIP failed.' }

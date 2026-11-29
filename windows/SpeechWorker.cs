@@ -29,7 +29,8 @@ namespace LocalWispr {
                 throw new InvalidOperationException("Choose Python and the cached faster-whisper model folder in Settings.");
             string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "speech_worker.py");
             var start = new ProcessStartInfo(settings.PythonPath,
-                "-u " + LocalModel.Quote(script) + " " + LocalModel.Quote(settings.SpeechModelPath));
+                (Directory.GetFiles(Path.GetDirectoryName(settings.PythonPath), "python*._pth").Length > 0 ? "-I -B -u " : "-B -u ") +
+                LocalModel.Quote(script) + " " + LocalModel.Quote(settings.SpeechModelPath));
             start.UseShellExecute = false; start.CreateNoWindow = true;
             start.RedirectStandardInput = true; start.RedirectStandardOutput = true; start.RedirectStandardError = true;
             start.StandardOutputEncoding = Encoding.UTF8; start.StandardErrorEncoding = Encoding.UTF8;

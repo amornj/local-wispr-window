@@ -1,14 +1,11 @@
 using System;
 using System.Drawing;
-using System.IO;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace LocalWispr {
     public sealed class SettingsForm : Form {
         private readonly Settings settings;
         private readonly KeyboardMonitor keyboard;
-        private readonly TextBox python, speech, server, gguf, endpoint, modelId, apiKey;
         private readonly ComboBox language, microphone, shortcut;
         private readonly CheckBox insert, copy;
         private readonly Label detectStatus;
@@ -21,7 +18,7 @@ namespace LocalWispr {
         public SettingsForm(Settings settings, KeyboardMonitor keyboard) {
             this.settings = settings; this.keyboard = keyboard;
             detectedKey = settings.Hotkey;
-            Text = "Local Wispr · Settings"; ClientSize = new Size(750, 790); MinimumSize = new Size(720, 680);
+            Text = "Local Wispr Lightweight · Settings"; ClientSize = new Size(690, 540); MinimumSize = new Size(650, 520);
             BackColor = Theme.Paper; Font = new Font("Segoe UI", 10); AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterParent;
             var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(26, 20, 26, 12) };
@@ -52,21 +49,9 @@ namespace LocalWispr {
             insert = new CheckBox { Text = "Insert at the cursor after shortcut recording", Checked = settings.AutoInsert, AutoSize = true };
             copy = new CheckBox { Text = "Also copy completed text to the clipboard", Checked = settings.AutoCopy, AutoSize = true };
             Wide(insert); Wide(copy);
-            AddHeading("Local Qwen 3.5 0.8B model");
-            endpoint = Input(settings.ApiBase); Row("API address", endpoint, null);
-            modelId = Input(settings.ModelId);
-            var find = Theme.Button("Find model IDs"); find.Click += FindModels; Row("Model ID", modelId, find);
-            apiKey = Input(settings.GetApiKey()); apiKey.UseSystemPasswordChar = true; Row("API key (optional)", apiKey, null);
-            var hint = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(630, 0),
-                Text = "Qwen loads automatically when Wispr opens and stays in memory until you quit. Existing Ollama weights are detected automatically; Ollama itself does not need to be running. The dedicated server needs no API key." };
-            Wide(hint);
-            server = Input(settings.ServerPath); Row("llama-server.exe", server, Browse(server, false, "Executable|*.exe"));
-            gguf = Input(settings.ModelPath); Row("Qwen 0.8B weights", gguf, Browse(gguf, false, "Model weights|*.gguf;sha256-*|All files|*.*"));
-            AddHeading("Offline speech recognition");
-            python = Input(settings.PythonPath); Row("Python executable", python, Browse(python, false, "Python|python.exe"));
-            speech = Input(settings.SpeechModelPath); Row("Whisper folder", speech, Browse(speech, true, ""));
-            Wide(new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(630, 0),
-                Text = "Multilingual faster-whisper small · CPU int8. The model folder contains model.bin, config.json, tokenizer.json and vocabulary.txt. The app uses cached files and never downloads models during dictation." });
+            AddHeading("Included and ready offline");
+            Wide(new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(590, 0),
+                Text = "Qwen 2.5 0.5B and multilingual speech are included in this app. They load automatically and stay ready while Wispr is open. No model download or account is needed." });
             var save = Theme.Button("Save settings"); save.BackColor = Theme.Ink; save.ForeColor = Color.White;
             save.Click += Save; Wide(save);
             timer = new System.Windows.Forms.Timer { Interval = 250 };
@@ -79,7 +64,6 @@ namespace LocalWispr {
             keyboard.Detected += OnDetected;
             FormClosed += delegate { keyboard.Detecting = false; keyboard.Detected -= OnDetected; timer.Dispose(); };
         }
-        private TextBox Input(string text) { return new TextBox { Text = text, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle }; }
         private void AddHeading(string text) { Wide(new Label { Text = text, Font = new Font("Segoe UI", 13, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 16, 0, 8) }); }
         private void Row(string name, Control input, Control action) {
             int row = table.RowCount++; table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -90,12 +74,6 @@ namespace LocalWispr {
         private void Wide(Control control) {
             int row = table.RowCount++; table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             control.Margin = new Padding(0, 6, 0, 8); table.Controls.Add(control, 0, row); table.SetColumnSpan(control, 3);
-        }
-        private Button Browse(TextBox target, bool folder, string filter) {
-            var button = Theme.Button("Browse…"); button.Click += delegate {
-                if (folder) { using (var dialog = new FolderBrowserDialog()) { dialog.SelectedPath = target.Text; if (dialog.ShowDialog(this) == DialogResult.OK) target.Text = dialog.SelectedPath; } }
-                else { using (var dialog = new OpenFileDialog { Filter = filter }) { if (dialog.ShowDialog(this) == DialogResult.OK) target.Text = dialog.FileName; } }
-            }; return button;
         }
         private void BeginDetection(object sender, EventArgs args) {
             keyboard.Detecting = true; detectUntil = DateTime.UtcNow.AddSeconds(10); detect.Enabled = false;
@@ -108,27 +86,9 @@ namespace LocalWispr {
                 detectStatus.Text = "Detected: " + KeyboardMonitor.Name(key) + ". Save to use it for hold-to-speak.";
             });
         }
-        private async void FindModels(object sender, EventArgs args) {
-            try {
-                var temporary = new Settings { ApiBase = endpoint.Text.Trim(), ModelId = modelId.Text.Trim() };
-                temporary.SetApiKey(apiKey.Text);
-                using (var api = new LocalModel(temporary))
-                using (var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(8))) {
-                    string[] models = await api.Models(cancellation.Token);
-                    if (models.Length == 1) modelId.Text = models[0];
-                    else MessageBox.Show(this, String.Join(Environment.NewLine, models), "Available local model IDs");
-                }
-            } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Cannot connect to the local API"); }
-        }
         private void Save(object sender, EventArgs args) {
             try {
-                LocalModel.ValidateBase(endpoint.Text.Trim());
-                if (!File.Exists(python.Text.Trim()) || !RuntimePaths.IsSpeechModel(speech.Text.Trim()))
-                    throw new InvalidOperationException("Choose an existing Python executable and a Whisper folder containing model.bin, config.json, tokenizer.json and vocabulary.txt.");
-                if (String.IsNullOrWhiteSpace(modelId.Text)) throw new InvalidOperationException("Enter a model ID.");
-                settings.PythonPath = python.Text.Trim(); settings.SpeechModelPath = speech.Text.Trim();
-                settings.ServerPath = server.Text.Trim(); settings.ModelPath = gguf.Text.Trim();
-                settings.ApiBase = endpoint.Text.Trim(); settings.ModelId = modelId.Text.Trim(); settings.SetApiKey(apiKey.Text);
+                settings.ApiBase = Settings.CleanupApiBase; settings.ModelId = Settings.CleanupModelId; settings.SetApiKey("");
                 settings.Language = language.SelectedIndex == 1 ? "th" : language.SelectedIndex == 2 ? "" : "en";
                 settings.Microphone = microphone.SelectedIndex - 1;
                 int[] keys = { 0xA3, 0xA1, 0x77, 0x78, 0x7C };

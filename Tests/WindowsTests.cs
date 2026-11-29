@@ -39,7 +39,7 @@ namespace LocalWispr {
             Assert(LocalModel.ValidateBase("http://localhost:8888/v1").Host == "127.0.0.1", "localhost is canonicalized");
             Assert(LocalModel.ValidateBase("http://LOCALHOST:8888/v1").Host == "127.0.0.1", "uppercase localhost avoids DNS too");
             Assert(LocalModel.ValidateBase("http://[::1]:8888/v1").IsLoopback, "IPv6 loopback accepted");
-            Assert(LocalModel.ValidateBase(Settings.CleanupApiBase + "/").Port == 18392, "Qwen loopback endpoint accepted");
+            Assert(LocalModel.ValidateBase(Settings.CleanupApiBase + "/").Port == Settings.ServerPort, "Qwen loopback endpoint accepted");
             foreach (string address in new[] { "https://api.openai.com/v1", "http://192.168.1.2/v1", "http://127.0.0.1.evil.test/v1", "http://user:pass@127.0.0.1/v1", "http://127.0.0.1/v1?key=x", "http://127.0.0.1/chat/completions", "file:///v1" })
                 Reject(delegate { LocalModel.ValidateBase(address); }, "remote/ambiguous endpoint: " + address);
             string text = "ไทย hello 🩺";
@@ -61,10 +61,9 @@ namespace LocalWispr {
             Assert(settings.GetApiKey() == "test-secret-never-persisted" && !settings.ProtectedApiKey.Contains("test-secret"), "API key protected with Windows DPAPI");
             settings.SetApiKey("");
             await FakeApi();
-            await AutomaticModelStartup();
             await CleanupRegressions();
             ModelMigration();
-            RuntimeDiscovery();
+            PortableFiles();
         }
         private static async Task FakeApi() {
             var settings = new Settings { ModelId = "fixture" };
@@ -83,58 +82,15 @@ namespace LocalWispr {
                     string body = await request.Content.ReadAsStringAsync();
                     Assert(body.Contains("\"enable_tools\":false") && body.Contains("\"tool_choice\":\"none\""), "server tools disabled in cleanup request");
                     var requestBody = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body);
-                    Assert(requestBody.ContainsKey("reasoning_budget_tokens") && Convert.ToInt32(requestBody["reasoning_budget_tokens"]) == 0 && !requestBody.ContainsKey("reasoning_budget"), "server's actual reasoning-budget parameter is used");
+                    Assert(!requestBody.ContainsKey("reasoning_budget_tokens"), "Qwen 2.5 does not use thinking controls");
                     Assert(Convert.ToInt32(requestBody["max_tokens"]) >= 128, "short dictation has a bounded output budget");
                     Assert(request.RequestUri.AbsolutePath == "/v1/completions" && !requestBody.ContainsKey("messages"), "cleanup bypasses the server's incompatible chat parser");
-                    Assert(((string)requestBody["prompt"]).EndsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"), "Qwen uses the installed non-thinking ChatML prefix");
+                    Assert(((string)requestBody["prompt"]).EndsWith("<|im_start|>assistant\n"), "Qwen 2.5 uses ChatML without thinking tokens");
                     Assert(((System.Collections.IEnumerable)requestBody["stop"]).Cast<string>().Contains("<|im_end|>"), "Qwen text block has its correct stop marker");
                     Assert(Convert.ToDouble(requestBody["temperature"]) == 0, "cleanup uses deterministic sampling");
                     payload = Completion("Hello, world.", "stop");
                 }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
-            }
-        }
-        private sealed class UnavailableHandler : HttpMessageHandler {
-            public int Requests;
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
-                Requests++;
-                throw new HttpRequestException("Fixture server is unavailable.");
-            }
-        }
-        private static async Task AutomaticModelStartup() {
-            var settings = new Settings { ApiBase = "http://127.0.0.1:19001/v1", ModelId = "fixture" };
-            using (var model = new LocalModel(settings, new FixtureHandler())) {
-                await model.EnsureReady(CancellationToken.None);
-                Assert(settings.ApiBase.EndsWith(":19001/v1") && settings.ModelId == "fixture", "automatic startup reuses a configured server without needing local model files");
-            }
-            var unavailable = new UnavailableHandler();
-            using (var model = new LocalModel(settings, unavailable)) {
-                bool rejected = false;
-                try { await model.EnsureReady(CancellationToken.None); }
-                catch (InvalidOperationException ex) { rejected = ex.Message.Contains("Retry setup"); }
-                Assert(rejected && settings.ApiBase.EndsWith(":19001/v1") && settings.ModelId == "fixture", "unavailable custom server shows recovery guidance without replacing its configuration");
-            }
-            using (var model = new LocalModel(new Settings(), new UnavailableHandler())) {
-                bool started = false;
-                try { await model.EnsureReady(CancellationToken.None); }
-                catch (InvalidOperationException ex) { started = ex.Message.Contains("Choose llama-server.exe"); }
-                Assert(started, "unavailable dedicated server triggers automatic startup and reports missing model dependencies");
-            }
-            unavailable = new UnavailableHandler();
-            using (var cancellation = new CancellationTokenSource())
-            using (var model = new LocalModel(new Settings(), unavailable)) {
-                cancellation.Cancel();
-                bool cancelled = false;
-                try { await model.EnsureReady(cancellation.Token); }
-                catch (OperationCanceledException) { cancelled = true; }
-                Assert(cancelled && unavailable.Requests == 0, "closing during startup prevents new model requests and processes");
-            }
-            settings.ModelId = "different-model";
-            using (var model = new LocalModel(settings, new FixtureHandler())) {
-                bool rejected = false;
-                try { await model.EnsureReady(CancellationToken.None); }
-                catch (InvalidOperationException ex) { rejected = ex.Message.Contains("model ID"); }
-                Assert(rejected && settings.ModelId == "different-model", "an occupied server with the wrong model is not silently reused or replaced");
             }
         }
         private static string Completion(string content, string finish) {
@@ -191,19 +147,17 @@ namespace LocalWispr {
             Assert(previous.Language == "th" && previous.Hotkey == 0x77 && previous.Microphone == 2 && !previous.AutoInsert && previous.AutoCopy && previous.SpeechModelPath == "existing-speech", "migration preserves language, keyboard, microphone and speech preferences");
             previous.ApiBase = "http://127.0.0.1:19000/v1"; previous.ModelPath = "custom-qwen.gguf";
             previous.MigrateCleanupModel();
-            Assert(previous.ApiBase.Contains(":19000") && previous.ModelPath == "custom-qwen.gguf", "migration runs once and preserves later Qwen configuration");
+            Assert(previous.ApiBase == Settings.CleanupApiBase && previous.ModelId == Settings.CleanupModelId && previous.ModelPath == "custom-qwen.gguf", "lightweight endpoint stays fixed while custom Qwen weights are preserved");
             string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "model-fixtures", Guid.NewGuid().ToString("N"));
             string oldRoot = Environment.GetEnvironmentVariable("OLLAMA_MODELS");
-            string oldHub = Environment.GetEnvironmentVariable("HF_HUB_CACHE");
             try {
                 Environment.SetEnvironmentVariable("OLLAMA_MODELS", root);
-                Environment.SetEnvironmentVariable("HF_HUB_CACHE", Path.Combine(root, "hub"));
-                Directory.CreateDirectory(Path.Combine(root, "manifests", "registry.ollama.ai", "library", "qwen3.5"));
+                Directory.CreateDirectory(Path.Combine(root, "manifests", "registry.ollama.ai", "library", "qwen2.5"));
                 Directory.CreateDirectory(Path.Combine(root, "blobs"));
                 string digest = new String('a', 64), projector = new String('b', 64);
                 string weights = Path.Combine(root, "blobs", "sha256-" + digest);
                 File.WriteAllText(weights, "fixture");
-                string manifest = Path.Combine(root, "manifests", "registry.ollama.ai", "library", "qwen3.5", "0.8b");
+                string manifest = Path.Combine(root, "manifests", "registry.ollama.ai", "library", "qwen2.5", "0.5b");
                 File.WriteAllText(manifest, new JavaScriptSerializer().Serialize(new { layers = new[] {
                     new { mediaType = "application/vnd.ollama.image.projector", digest = "sha256:" + projector },
                     new { mediaType = "application/vnd.ollama.image.model", digest = "sha256:" + digest }
@@ -211,66 +165,52 @@ namespace LocalWispr {
                 Assert(Settings.FindQwenModel(root) == weights, "existing Ollama text weights are reused instead of the vision projector");
                 File.WriteAllText(manifest, "{\"layers\":[{\"mediaType\":\"application/vnd.ollama.image.model\",\"digest\":\"../../outside\"}]}");
                 Assert(Settings.FindQwenModel(root) == "", "model discovery rejects malformed manifest paths");
-            } finally {
-                Environment.SetEnvironmentVariable("OLLAMA_MODELS", oldRoot);
-                Environment.SetEnvironmentVariable("HF_HUB_CACHE", oldHub);
-                if (Directory.Exists(root)) Directory.Delete(root, true);
+            } finally { Environment.SetEnvironmentVariable("OLLAMA_MODELS", oldRoot); }
+        }
+        private static void PortableFiles() {
+            string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "portable-fixtures", Guid.NewGuid().ToString("N"));
+            string user = Path.Combine(root, "empty-user");
+            try {
+                Directory.CreateDirectory(Path.Combine(root, "runtime", "python"));
+                Directory.CreateDirectory(Path.Combine(root, "runtime", "llama"));
+                Directory.CreateDirectory(Path.Combine(root, "models", "whisper-tiny"));
+                string python = Path.Combine(root, "runtime", "python", "python.exe");
+                string server = Path.Combine(root, "runtime", "llama", "llama-server.exe");
+                string model = Path.Combine(root, "models", "qwen2.5-0.5b-instruct-q4_k_m.gguf");
+                File.WriteAllText(python, "fixture"); File.WriteAllText(server, "fixture");
+                File.WriteAllText(Path.Combine(root, "models", "whisper-tiny", "model.bin"), "fixture");
+                foreach (string name in new[] { "config.json", "tokenizer.json", "vocabulary.txt" })
+                    File.WriteAllText(Path.Combine(root, "models", "whisper-tiny", name), "fixture");
+                WriteGguf(model, "Qwen2.5 0.5B Instruct", "qwen2", 24, 896);
+                ModelWeights.Validate(model);
+                Assert(true, "Qwen 2.5 0.5B Instruct GGUF metadata is accepted");
+                var settings = new Settings(); settings.Discover(root, user);
+                Assert(settings.PythonPath == python && settings.ServerPath == server && settings.ModelPath == model,
+                    "a fresh installation discovers bundled runtime and cleanup model without Ollama or user Python");
+                Assert(settings.SpeechModelPath == Path.Combine(root, "models", "whisper-tiny"), "bundled speech model is discovered without a user cache");
+                settings = new Settings { PythonPath = @"runtime\python\python.exe", ServerPath = @"runtime\llama\llama-server.exe",
+                    ModelPath = @"models\qwen2.5-0.5b-instruct-q4_k_m.gguf", SpeechModelPath = @"models\whisper-tiny" };
+                settings.Discover(root, user);
+                Assert(settings.ModelPath == model && settings.PythonPath == python, "saved relative paths resolve after moving the extracted app");
+                WriteGguf(model, "Qwen3.5 0.8B", "qwen35", 24, 896);
+                Reject(delegate { ModelWeights.Validate(model); }, "other cleanup model families are rejected");
+                WriteGguf(model, "Qwen2.5 1.5B Instruct", "qwen2", 28, 1536);
+                Reject(delegate { ModelWeights.Validate(model); }, "larger Qwen 2.5 models are rejected");
+                File.WriteAllText(model, "not a GGUF");
+                Reject(delegate { ModelWeights.Validate(model); }, "corrupt or incomplete model files are rejected");
+            } finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+        private static void WriteGguf(string path, string name, string architecture, uint blocks, uint embedding) {
+            using (var writer = new BinaryWriter(File.Create(path))) {
+                writer.Write((uint)0x46554747); writer.Write((uint)3); writer.Write((ulong)0); writer.Write((ulong)4);
+                WriteGgufString(writer, "general.name"); writer.Write((uint)8); WriteGgufString(writer, name);
+                WriteGgufString(writer, "general.architecture"); writer.Write((uint)8); WriteGgufString(writer, architecture);
+                WriteGgufString(writer, "qwen2.block_count"); writer.Write((uint)4); writer.Write(blocks);
+                WriteGgufString(writer, "qwen2.embedding_length"); writer.Write((uint)4); writer.Write(embedding);
             }
         }
-        private static void RuntimeDiscovery() {
-            string root = Path.Combine(Path.GetTempPath(), "Local Wispr tests", Guid.NewGuid().ToString("N"), "ไทย checkout");
-            try {
-                string application = Path.Combine(root, "dist", "LocalWispr-Windows");
-                Directory.CreateDirectory(application);
-                string python = Path.Combine(root, ".venv", "Scripts", "python.exe");
-                Directory.CreateDirectory(Path.GetDirectoryName(python)); File.WriteAllText(python, "fixture");
-                string pathPython = Path.Combine(root, "Python", "python.exe");
-                Directory.CreateDirectory(Path.GetDirectoryName(pathPython)); File.WriteAllText(pathPython, "fixture");
-                string searchPath = Path.GetDirectoryName(pathPython);
-                Assert(RuntimePaths.FindPython(application, root, searchPath, null) == python, "checkout virtual environment found above dist, including spaces and Thai in paths");
-                File.Delete(python);
-                Assert(RuntimePaths.FindPython(application, root, searchPath, null) == pathPython, "Python falls back to PATH without a pinned installation version");
-                File.WriteAllText(python, "fixture");
-                Assert(RuntimePaths.FindPython(application, root, searchPath, Path.Combine(root, ".venv")) == python, "checkout virtual environment takes priority over PATH");
-                string activeEnvironment = Path.Combine(root, "active-environment");
-                string activePython = Path.Combine(activeEnvironment, "Scripts", "python.exe");
-                Directory.CreateDirectory(Path.GetDirectoryName(activePython)); File.WriteAllText(activePython, "fixture");
-                File.Delete(python);
-                Assert(RuntimePaths.FindPython(application, root, searchPath, activeEnvironment) == activePython, "active VIRTUAL_ENV is found before PATH when the checkout has no environment");
-                string aliasDirectory = Path.Combine(root, "Microsoft", "WindowsApps");
-                Directory.CreateDirectory(aliasDirectory); File.WriteAllText(Path.Combine(aliasDirectory, "python.exe"), "alias fixture");
-                Assert(RuntimePaths.FindOnPath(aliasDirectory + ";" + searchPath, "python.exe") == pathPython, "Microsoft Store Python alias is skipped");
-                Assert(RuntimePaths.FindOnPath(null, "python.exe") == "", "an unset PATH is handled");
-                string hub = Path.Combine(root, "custom-hub");
-                Assert(RuntimePaths.HubDirectory(root, hub, "legacy", "hf-home") == hub, "HF_HUB_CACHE has priority");
-                Assert(RuntimePaths.HubDirectory(root, null, "legacy", "hf-home") == "legacy", "legacy Hugging Face cache override is supported");
-                Assert(RuntimePaths.HubDirectory(root, null, null, "hf-home") == Path.Combine("hf-home", "hub"), "HF_HOME resolves its hub subdirectory");
-                Assert(RuntimePaths.HubDirectory(root, null, null, null) == Path.Combine(root, ".cache", "huggingface", "hub"), "standard Hugging Face cache fallback");
-                string speech = Path.Combine(root, "models", "faster-whisper-small");
-                Directory.CreateDirectory(speech); File.WriteAllText(Path.Combine(speech, "model.bin"), "fixture");
-                Assert(!RuntimePaths.IsSpeechModel(speech), "partial speech downloads are rejected");
-                Assert(RuntimePaths.FindSpeechModel(application, hub) == "", "incomplete checkout speech model is not discovered");
-                foreach (string name in new[] { "config.json", "tokenizer.json", "vocabulary.txt" }) File.WriteAllText(Path.Combine(speech, name), "fixture");
-                Assert(RuntimePaths.FindSpeechModel(application, hub) == speech, "complete checkout speech model is discovered above dist");
-                string server = Path.Combine(root, "tools", "llama", "llama-server.exe");
-                Directory.CreateDirectory(Path.GetDirectoryName(server)); File.WriteAllText(server, "fixture");
-                Assert(RuntimePaths.FindServer(application, root, null) == server, "local llama server found with its adjacent runtime files");
-                File.Delete(server);
-                string pathServer = Path.Combine(Path.GetDirectoryName(pathPython), "llama-server.exe");
-                File.WriteAllText(pathServer, "fixture");
-                Assert(RuntimePaths.FindServer(application, root, searchPath) == pathServer, "llama server can be selected from PATH");
-                Assert(RuntimePaths.FindServer(application, root, null) == "", "missing server does not produce a fabricated installation path");
-                string snapshot = Path.Combine(hub, "models--Systran--faster-whisper-small", "snapshots", "complete");
-                Directory.CreateDirectory(snapshot);
-                foreach (string name in new[] { "model.bin", "config.json", "tokenizer.json", "vocabulary.txt" }) File.WriteAllText(Path.Combine(snapshot, name), "fixture");
-                string partial = Path.Combine(hub, "models--Systran--faster-whisper-small", "snapshots", "partial");
-                Directory.CreateDirectory(partial); File.WriteAllText(Path.Combine(partial, "model.bin"), "fixture");
-                Assert(RuntimePaths.FindSpeechModel(Path.Combine(root, "other", "nested", "app"), hub) == snapshot, "cached speech discovery skips incomplete snapshots");
-            } finally {
-                // Delete only this test's uniquely generated directory.
-                string fixtureDirectory = Directory.GetParent(root).FullName;
-                if (Directory.Exists(fixtureDirectory)) Directory.Delete(fixtureDirectory, true);
-            }
+        private static void WriteGgufString(BinaryWriter writer, string text) {
+            byte[] bytes = Encoding.UTF8.GetBytes(text); writer.Write((ulong)bytes.Length); writer.Write(bytes);
         }
         private static async Task SpeechTest() {
             var settings = Settings.Load();
@@ -300,7 +240,7 @@ namespace LocalWispr {
             using (var model = new LocalModel(settings))
             using (var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(4))) {
                 await model.EnsureReady(cancellation.Token);
-                Assert((await model.Models(cancellation.Token)).Contains(Settings.CleanupModelId), "real Qwen 0.8B server loads");
+                Assert((await model.Models(cancellation.Token)).Contains(Settings.CleanupModelId), "real Qwen 0.5B server loads");
                 string text = await model.Clean("um the appointment is on friday please bring your documents", cancellation.Token);
                 Console.WriteLine("Qwen English fixture: " + text);
                 Assert(text.ToLowerInvariant().Contains("friday") && text.ToLowerInvariant().Contains("documents"), "real Qwen cleans English");

@@ -7,7 +7,7 @@ namespace LocalWispr {
         [STAThread]
         private static void Main() {
             bool first;
-            using (var mutex = new Mutex(true, @"Local\LocalWispr.Windows", out first)) {
+            using (var mutex = new Mutex(true, @"Local\LocalWispr.Lightweight", out first)) {
                 if (!first) { MessageBox.Show("Local Wispr is already running. Open it from the system tray.", "Local Wispr"); return; }
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
                 try { Application.Run(new MainForm(Settings.Load())); }
