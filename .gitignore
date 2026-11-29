@@ -1,6 +1,25 @@
-.build/
-dist/
-models/*.bin
-vendor/
+# Generated applications, tools, and downloaded runtimes/models
+/.build/
+/dist/
+/models/
+/tools/
+/vendor/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local IDE state and credentials
+.vs/
+.vscode/
+*.user
+*.suo
+.env
+.env.*
+
+# Operating system files
+Thumbs.db
+Desktop.ini
 .DS_Store
-graphify-out/

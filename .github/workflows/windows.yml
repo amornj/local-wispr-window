@@ -1,0 +1,21 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test with PowerShell 7
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 -Test -Integration
+      - name: Check Windows PowerShell compatibility
+        shell: powershell
+        run: ./scripts/build-windows.ps1 -Test -OutputDirectory dist/LocalWispr-Windows-PowerShell
