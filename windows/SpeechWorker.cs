@@ -10,6 +10,9 @@ using System.Web.Script.Serialization;
 namespace LocalWispr {
     public sealed class SpeechWorker : IDisposable {
         private Process worker;
+        private readonly bool diagnostics;
+        public SpeechWorker() : this(false) { }
+        internal SpeechWorker(bool diagnostics) { this.diagnostics = diagnostics; }
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 8000000 };
         public bool Ready { get; private set; }
         private async Task<Dictionary<string, object>> Read(TimeSpan timeout) {
@@ -30,15 +33,19 @@ namespace LocalWispr {
             string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "speech_worker.py");
             var start = new ProcessStartInfo(settings.PythonPath,
                 (Directory.GetFiles(Path.GetDirectoryName(settings.PythonPath), "python*._pth").Length > 0 ? "-I -B -u " : "-B -u ") +
-                LocalModel.Quote(script) + " " + LocalModel.Quote(settings.SpeechModelPath));
+                LocalModel.Quote(script) + " " + LocalModel.Quote(settings.SpeechModelPath) + (diagnostics ? " --diagnostics" : ""));
             start.UseShellExecute = false; start.CreateNoWindow = true;
             start.RedirectStandardInput = true; start.RedirectStandardOutput = true; start.RedirectStandardError = true;
             start.StandardOutputEncoding = Encoding.UTF8; start.StandardErrorEncoding = Encoding.UTF8;
             start.EnvironmentVariables["HF_HUB_OFFLINE"] = "1";
             start.EnvironmentVariables["HF_HUB_DISABLE_TELEMETRY"] = "1";
             start.EnvironmentVariables["DO_NOT_TRACK"] = "1";
+            start.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             worker = new Process { StartInfo = start };
-            worker.ErrorDataReceived += delegate { }; // Drain without storing model or transcript logs.
+            worker.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) {
+                // Enabled only by the fixed-fixture portable verifier, never the dictation UI.
+                if (diagnostics && !String.IsNullOrEmpty(args.Data)) Console.Error.WriteLine(args.Data);
+            };
             worker.Start(); worker.BeginErrorReadLine();
             try {
                 var data = await Read(TimeSpan.FromSeconds(90)).ConfigureAwait(false);

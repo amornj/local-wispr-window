@@ -3,6 +3,7 @@ import base64
 import contextlib
 import json
 import sys
+import traceback
 
 
 def emit(value):
@@ -10,6 +11,9 @@ def emit(value):
 
 
 def main():
+    # Redirected Windows pipes must not depend on the machine's console code page.
+    sys.stdin.reconfigure(encoding="utf-8-sig")
+    sys.stdout.reconfigure(encoding="utf-8")
     try:
         with contextlib.redirect_stdout(sys.stderr):
             import numpy as np
@@ -18,11 +22,14 @@ def main():
                                  cpu_threads=6, local_files_only=True)
         emit({"ready": True})
     except Exception:
+        if "--diagnostics" in sys.argv[2:]:
+            traceback.print_exc(file=sys.stderr)
         emit({"error": "Cannot load offline speech recognition. Check Python, faster-whisper and the cached model folder in Settings."})
         return 1
     for line in sys.stdin:
         try:
-            request = json.loads(line)
+            # .NET Framework may prefix the first redirected stdin write with a UTF-8 BOM.
+            request = json.loads(line.lstrip("\ufeff"))
             raw = base64.b64decode(request["pcm"], validate=True)
             if len(raw) % 2 or len(raw) > 16000 * 2 * 121:
                 raise ValueError("Invalid PCM")
@@ -40,6 +47,8 @@ def main():
                                 if s.no_speech_prob < 0.7).strip()
             emit({"text": text, "language": info.language})
         except Exception:
+            if "--diagnostics" in sys.argv[2:]:
+                traceback.print_exc(file=sys.stderr)
             # Do not log transcripts, audio, or potentially sensitive exception details.
             emit({"error": "Speech recognition failed. Check the speech model and try recording again."})
     return 0

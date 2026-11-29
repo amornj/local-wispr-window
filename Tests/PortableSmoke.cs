@@ -25,7 +25,7 @@ namespace LocalWispr {
             int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
             settings.ApiBase = "http://127.0.0.1:" + port + "/v1";
-            using (var speech = new SpeechWorker())
+            using (var speech = new SpeechWorker(true))
             using (var model = new LocalModel(settings))
             using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4))) {
                 await Task.WhenAll(speech.Load(settings), model.Start(timeout.Token));

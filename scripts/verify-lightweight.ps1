@@ -12,6 +12,8 @@ foreach ($reference in @('UIAutomationClient.dll', 'UIAutomationTypes.dll', 'Win
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'windows') -Filter '*.cs' | ForEach-Object { $_.FullName })
 & $compilerPath @arguments @sources (Join-Path $projectRoot 'Tests\PortableSmoke.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Portable verification runner build failed.' }
+& (Join-Path $ApplicationDirectory 'runtime\python\python.exe') -I -B (Join-Path $projectRoot 'Tests\SpeechProtocolTests.py') (Join-Path $ApplicationDirectory 'models\whisper-tiny') (Join-Path $ApplicationDirectory 'speech_worker.py')
+if ($LASTEXITCODE -ne 0) { throw 'Bundled speech pipe protocol verification failed.' }
 & $runner
 if ($LASTEXITCODE -ne 0) { throw 'Portable verification failed; no release archive was created.' }
 # The runner contains only fixed fixtures and can be used to verify a downloaded package.
